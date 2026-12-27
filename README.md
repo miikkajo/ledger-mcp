@@ -66,7 +66,7 @@ Then run:
 
 ```bash
 deploy/deploy.sh podman      # rootless, requires Podman 5 and aardvark-dns
-deploy/deploy.sh openshift   # uses the current oc project
+LEDGER_MCP_HOSTNAME=ledger-mcp.apps.example.com deploy/deploy.sh openshift   # uses the current oc project
 ```
 
 The first run generates a random database password and stores it in the `ledger-mcp-db-password` Podman or OpenShift secret. Later runs reuse it. Each run also creates or updates the read-only `ledger_mcp` account, using the database container's local administrator login.
@@ -86,6 +86,8 @@ loginctl enable-linger   # start at boot and keep running after logout
 ## OpenShift deployment
 
 `deploy/openshift.yaml` encrypts traffic to the Route and from the router to the pod. A NetworkPolicy allows inbound traffic only from the router and host network, and outbound traffic only to DNS and port 3306 in the same namespace.
+
+The script replaces the example hostname in the manifest with `LEDGER_MCP_HOSTNAME`, so deploy with the script instead of applying the file directly.
 
 OpenShift issues and renews the pod certificate; restart the pod after a renewal to load it.
 

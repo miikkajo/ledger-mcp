@@ -43,7 +43,12 @@ deploy_podman() {
   echo "ledger-mcp is running on http://127.0.0.1:8080/mcp"
 }
 
+manifest() {
+  sed "s/ledger-mcp\.apps\.example\.com/$LEDGER_MCP_HOSTNAME/g" deploy/openshift.yaml
+}
+
 deploy_openshift() {
+  [[ ${LEDGER_MCP_HOSTNAME:-} =~ ^[a-z0-9]([a-z0-9.-]*[a-z0-9])?$ ]] || die "set LEDGER_MCP_HOSTNAME to the public hostname of the Route"
   local password sql archive
   echo "Deploying to project $(oc project -q) on $(oc whoami --show-server)"
   oc get secret ledger-mcp-token -o name >/dev/null || die "secret ledger-mcp-token is missing"
@@ -61,9 +66,9 @@ deploy_openshift() {
   trap 'rm -f "$archive"' RETURN
   tar -cf "$archive" --exclude=__pycache__ Containerfile README.md pyproject.toml uv.lock src
   # Build before applying: an older image cannot serve the TLS that the manifest expects.
-  [[ -n $(oc get bc ledger-mcp --ignore-not-found -o name) ]] || oc apply -f deploy/openshift.yaml
+  [[ -n $(oc get bc ledger-mcp --ignore-not-found -o name) ]] || manifest | oc apply -f -
   oc start-build ledger-mcp --from-archive="$archive" --follow --wait
-  oc apply -f deploy/openshift.yaml
+  manifest | oc apply -f -
   oc rollout status deployment/ledger-mcp --timeout=5m
 }
 
