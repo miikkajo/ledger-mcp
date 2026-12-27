@@ -2,6 +2,7 @@
 name = "ledger-mcp"
 version = "0.1.0"
 description = "MCP server for Ascender Ledger reporting data"
+license = "Apache-2.0"
 requires-python = ">=3.11"
 dependencies = [
   "mcp[cli]>=2.4.0",

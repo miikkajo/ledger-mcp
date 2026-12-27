@@ -118,3 +118,7 @@ OpenShift issues and renews the pod certificate; restart the pod after a renewal
 - Raw Ansible results are omitted by default. Fact values are withheld when the fact name looks sensitive; secrets under other names are not detected.
 - Run MCP on an internal network or protect the ingress with TLS and bearer authentication.
 - Do not log MCP arguments or bearer tokens.
+
+## License
+
+Licensed under the [Apache License 2.0](LICENSE).

@@ -1,2 +1,0 @@
-[console_scripts]
-ledger-mcp = ledger_mcp.server:main

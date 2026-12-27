@@ -1,5 +1,0 @@
-mcp[cli]>=2.4.0
-mysql-connector-python>=9.0
-
-[dev]
-pytest>=8.0
