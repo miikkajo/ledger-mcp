@@ -1,11 +1,18 @@
 from __future__ import annotations
 
 import os
+import re
 from contextlib import contextmanager
 from pathlib import Path
 from typing import Iterator
 
 import mysql.connector
+
+SENSITIVE_FACT = re.compile(
+    r"^(ansible_)?(env|local)(\W|$)|passw|passphrase|secret|token|credential|private_?key|api_?key|access_?key",
+    re.IGNORECASE,
+)
+WITHHELD = "[withheld: sensitive fact]"
 
 
 def read_secret(name: str, default: str = "") -> str:
@@ -24,7 +31,7 @@ class LedgerRepository:
             "host": os.getenv("LEDGER_DB_HOST", "db"),
             "port": int(os.getenv("LEDGER_DB_PORT", "3306")),
             "database": os.getenv("LEDGER_DB_NAME", "ledger"),
-            "user": os.getenv("LEDGER_DB_USER", "ledger"),
+            "user": os.getenv("LEDGER_DB_USER", "ledger_mcp"),
             "password": self.password,
             "charset": "utf8mb4",
             "use_pure": True,
@@ -100,12 +107,17 @@ class LedgerRepository:
         with self.connection() as connection:
             with connection.cursor(dictionary=True) as cursor:
                 cursor.execute(sql, params)
-                return cursor.fetchall()
+                rows = cursor.fetchall()
+        for row in rows:
+            if SENSITIVE_FACT.search(row["fact"]):
+                row["data"] = WITHHELD
+        return rows
 
-    def query_changes(self, host: str = "", server: str = "", since: int = 0, limit: int = 100) -> list[dict]:
+    def query_changes(self, host: str = "", server: str = "", since: int = 0, limit: int = 100, include_results: bool = False) -> list[dict]:
+        result_column = ", c.res" if include_results else ""
         sql = (
             "SELECT c.id, c.server, h.hostname, c.time, c.job, c.playbook, c.play, c.role, c.task, "
-            "c.task_action, c.res FROM changes c JOIN hosts h ON h.id = c.host WHERE 1=1"
+            f"c.task_action{result_column} FROM changes c JOIN hosts h ON h.id = c.host WHERE 1=1"
         )
         params: list[object] = []
         if host:
@@ -165,19 +177,6 @@ class LedgerRepository:
             sql += " AND p.source LIKE %s"
             params.append(f"%{source}%")
         sql += " ORDER BY h.hostname, p.name LIMIT %s"
-        params.append(limit)
-        with self.connection() as connection:
-            with connection.cursor(dictionary=True) as cursor:
-                cursor.execute(sql, params)
-                return cursor.fetchall()
-
-    def list_jobs(self, hostname: str = "", limit: int = 100) -> list[dict]:
-        sql = "SELECT id, job, server, job_template_id, timestamp, host, name, job_type, inventory, project, actor, `limit` FROM jobs WHERE 1=1"
-        params: list[object] = []
-        if hostname:
-            sql += " AND host LIKE %s"
-            params.append(f"%{hostname}%")
-        sql += " ORDER BY id DESC LIMIT %s"
         params.append(limit)
         with self.connection() as connection:
             with connection.cursor(dictionary=True) as cursor:

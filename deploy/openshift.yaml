@@ -43,11 +43,13 @@ spec:
             - { name: LEDGER_DB_HOST, value: db }
             - { name: LEDGER_DB_PORT, value: "3306" }
             - { name: LEDGER_DB_NAME, value: ledger }
-            - { name: LEDGER_DB_USER, value: ledger }
-            - { name: LEDGER_DB_PASSWORD_FILE, value: /run/secrets/db-ledger-password/db-ledger-password }
+            - { name: LEDGER_DB_USER, value: ledger_mcp }
+            - { name: LEDGER_DB_PASSWORD_FILE, value: /run/secrets/ledger-mcp-db-password/ledger-mcp-db-password }
             - { name: LEDGER_MCP_TOKEN_FILE, value: /run/secrets/ledger-mcp-token/ledger-mcp-token }
             - { name: LEDGER_MCP_ISSUER_URL, value: https://ledger-mcp.apps.example.com }
             - { name: LEDGER_MCP_RESOURCE_URL, value: https://ledger-mcp.apps.example.com/mcp }
+            - { name: MCP_TLS_CERT_FILE, value: /run/secrets/ledger-mcp-tls/tls.crt }
+            - { name: MCP_TLS_KEY_FILE, value: /run/secrets/ledger-mcp-tls/tls.key }
           readinessProbe:
             tcpSocket: { port: 8080 }
           livenessProbe:
@@ -57,23 +59,28 @@ spec:
             requests: { cpu: 50m, memory: 128Mi }
             limits: { memory: 512Mi }
           volumeMounts:
-            - { name: db-ledger-password, mountPath: /run/secrets/db-ledger-password, readOnly: true }
+            - { name: ledger-mcp-db-password, mountPath: /run/secrets/ledger-mcp-db-password, readOnly: true }
             - { name: ledger-mcp-token, mountPath: /run/secrets/ledger-mcp-token, readOnly: true }
+            - { name: ledger-mcp-tls, mountPath: /run/secrets/ledger-mcp-tls, readOnly: true }
       volumes:
-        - name: db-ledger-password
-          secret: { secretName: db-ledger-password }
+        - name: ledger-mcp-db-password
+          secret: { secretName: ledger-mcp-db-password }
         - name: ledger-mcp-token
           secret: { secretName: ledger-mcp-token }
+        - name: ledger-mcp-tls
+          secret: { secretName: ledger-mcp-tls }
 ---
 apiVersion: v1
 kind: Service
 metadata:
   name: ledger-mcp
+  annotations:
+    service.beta.openshift.io/serving-cert-secret-name: ledger-mcp-tls
 spec:
   selector:
     app: ledger-mcp
   ports:
-    - name: http
+    - name: https
       port: 8080
       targetPort: 8080
 ---
@@ -81,13 +88,48 @@ apiVersion: route.openshift.io/v1
 kind: Route
 metadata:
   name: ledger-mcp
+  annotations:
+    haproxy.router.openshift.io/hsts_header: max-age=31536000
 spec:
   host: ledger-mcp.apps.example.com
   to:
     kind: Service
     name: ledger-mcp
   port:
-    targetPort: http
+    targetPort: https
   tls:
-    termination: edge
+    termination: reencrypt
     insecureEdgeTerminationPolicy: Redirect
+---
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: ledger-mcp
+spec:
+  podSelector:
+    matchLabels:
+      app: ledger-mcp
+  policyTypes: [Ingress, Egress]
+  ingress:
+    - from:
+        - namespaceSelector:
+            matchLabels:
+              policy-group.network.openshift.io/ingress: ""
+        # Needed when the router runs on the host network
+        - namespaceSelector:
+            matchLabels:
+              policy-group.network.openshift.io/host-network: ""
+      ports:
+        - { protocol: TCP, port: 8080 }
+  egress:
+    - to:
+        - podSelector: {}
+      ports:
+        - { protocol: TCP, port: 3306 }
+    - to:
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: openshift-dns
+      ports:
+        - { protocol: UDP, port: 5353 }
+        - { protocol: TCP, port: 5353 }
