@@ -56,16 +56,32 @@ Prefer secret files in containers rather than environment values.
 
 ## Deploy
 
-Create the bearer token first: `secrets/ledger-mcp-token.txt` for Compose, or the `ledger-mcp-token` secret under a key of the same name for OpenShift. Then run:
+Create the bearer token first. For OpenShift, use a secret named `ledger-mcp-token` with a key of the same name. For Podman:
 
 ```bash
-deploy/deploy.sh compose
+openssl rand -hex 32 | tr -d '\n' | podman secret create ledger-mcp-token -
+```
+
+Then run:
+
+```bash
+deploy/deploy.sh podman      # rootless, requires Podman 5 and aardvark-dns
 deploy/deploy.sh openshift   # uses the current oc project
 ```
 
-The first run generates a random database password and stores it in `secrets/ledger-mcp-db-password.txt` or the `ledger-mcp-db-password` secret. Later runs reuse it. Each run also creates or updates the read-only `ledger_mcp` account, using the database container's local administrator login.
+The first run generates a random database password and stores it in the `ledger-mcp-db-password` Podman or OpenShift secret. Later runs reuse it. Each run also creates or updates the read-only `ledger_mcp` account, using the database container's local administrator login.
 
-To change the password, delete the stored one and deploy again. If the database runs elsewhere, set `LEDGER_DB_CONTAINER` (default `ledger-db`) or `LEDGER_DB_TARGET` (default `svc/db`).
+To change the password, delete the secret and deploy again. If the database runs elsewhere, set `LEDGER_DB_CONTAINER` (default `ledger-db`) or `LEDGER_DB_TARGET` (default `svc/db`).
+
+## Podman deployment
+
+The Ledger database container must run under the same user and be reachable as `db` on its network. The script installs the Quadlet unit from `deploy/quadlet/` into `~/.config/containers/systemd/` and joins the database container's network.
+
+```bash
+systemctl --user status ledger-mcp
+journalctl --user -u ledger-mcp
+loginctl enable-linger   # start at boot and keep running after logout
+```
 
 ## OpenShift deployment
 

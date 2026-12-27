@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Usage: deploy/deploy.sh compose|openshift
+# Usage: deploy/deploy.sh podman|openshift
 set -euo pipefail
 cd "$(dirname "$0")/.."
 
@@ -16,20 +16,31 @@ account_sql() {
   printf '%s\n' "${sql//@PASSWORD@/$1}"
 }
 
-deploy_compose() {
-  local engine file=secrets/$NAME.txt sql
-  engine=${CONTAINER_ENGINE:-$(command -v docker || command -v podman)} || die "docker or podman is required"
-  [[ -s secrets/ledger-mcp-token.txt ]] || die "secrets/ledger-mcp-token.txt is missing"
-  # The container user must be able to read the file, so the directory is what restricts access.
-  chmod 700 secrets
-  if [[ ! -s $file ]]; then
-    openssl rand -hex 32 >"$file"
-    echo "Generated $file"
+deploy_podman() {
+  local db=${LEDGER_DB_CONTAINER:-ledger-db} units=${XDG_CONFIG_HOME:-$HOME/.config}/containers/systemd
+  local network password sql status
+  [[ -n $(podman info --format '{{.Host.NetworkBackendInfo.DNS.Path}}') ]] || die "aardvark-dns is not installed; containers cannot resolve the database name"
+  podman secret exists ledger-mcp-token || die "podman secret ledger-mcp-token is missing"
+  network=$(podman inspect --type container --format '{{range $name, $_ := .NetworkSettings.Networks}}{{println $name}}{{end}}' "$db" | head -n 1)
+  [[ -n $network ]] || die "container $db is not on a named network"
+  if ! podman secret exists "$NAME"; then
+    openssl rand -hex 32 | tr -d '\n' | podman secret create "$NAME" - >/dev/null
+    echo "Generated podman secret $NAME"
   fi
-  chmod 644 "$file"
-  sql=$(account_sql "$(<"$file")")
-  "$engine" exec -i "${LEDGER_DB_CONTAINER:-ledger-db}" mysql <<<"$sql"
-  "$engine" compose up -d --build --force-recreate
+  password=$(podman secret inspect --showsecret --format '{{.SecretData}}' "$NAME")
+  sql=$(account_sql "$password")
+  podman exec -i "$db" mysql <<<"$sql"
+
+  podman build -t localhost/ledger-mcp:latest .
+  mkdir -p "$units/ledger-mcp.container.d"
+  cp deploy/quadlet/ledger-mcp.container "$units/"
+  printf '[Container]\nNetwork=%s\n' "$network" >"$units/ledger-mcp.container.d/network.conf"
+  systemctl --user daemon-reload
+  systemctl --user restart ledger-mcp.service
+  # Without a token, a healthy server answers 401.
+  status=$(curl -s -o /dev/null -w '%{http_code}' --retry 15 --retry-delay 1 --retry-all-errors http://127.0.0.1:8080/mcp) || true
+  [[ $status == 401 ]] || die "server is not responding; see: journalctl --user -u ledger-mcp"
+  echo "ledger-mcp is running on http://127.0.0.1:8080/mcp"
 }
 
 deploy_openshift() {
@@ -48,7 +59,7 @@ deploy_openshift() {
   # Upload only what the image needs, so local secrets stay out of the build.
   archive=$(mktemp --suffix=.tar)
   trap 'rm -f "$archive"' RETURN
-  tar -cf "$archive" --exclude=__pycache__ Dockerfile README.md pyproject.toml uv.lock src
+  tar -cf "$archive" --exclude=__pycache__ Containerfile README.md pyproject.toml uv.lock src
   # Build before applying: an older image cannot serve the TLS that the manifest expects.
   [[ -n $(oc get bc ledger-mcp --ignore-not-found -o name) ]] || oc apply -f deploy/openshift.yaml
   oc start-build ledger-mcp --from-archive="$archive" --follow --wait
@@ -57,6 +68,6 @@ deploy_openshift() {
 }
 
 case $TARGET in
-  compose | openshift) "deploy_$TARGET" ;;
-  *) die "usage: deploy/deploy.sh compose|openshift" ;;
+  podman | openshift) "deploy_$TARGET" ;;
+  *) die "usage: deploy/deploy.sh podman|openshift" ;;
 esac

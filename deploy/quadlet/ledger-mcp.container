@@ -1,0 +1,26 @@
+[Unit]
+Description=Ledger MCP server
+
+# deploy/deploy.sh adds a drop-in with the network of the Ledger database.
+[Container]
+ContainerName=ledger-mcp
+Image=localhost/ledger-mcp:latest
+Pull=never
+PublishPort=127.0.0.1:8080:8080
+Environment=LEDGER_DB_HOST=db
+Environment=LEDGER_DB_PORT=3306
+Environment=LEDGER_DB_NAME=ledger
+Environment=LEDGER_DB_USER=ledger_mcp
+Environment=LEDGER_DB_PASSWORD_FILE=/run/secrets/ledger-mcp-db-password
+Environment=LEDGER_MCP_TOKEN_FILE=/run/secrets/ledger-mcp-token
+Secret=ledger-mcp-db-password,uid=1001,mode=0400
+Secret=ledger-mcp-token,uid=1001,mode=0400
+ReadOnly=true
+DropCapability=all
+NoNewPrivileges=true
+
+[Service]
+Restart=on-failure
+
+[Install]
+WantedBy=default.target

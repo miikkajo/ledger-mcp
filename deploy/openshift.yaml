@@ -12,7 +12,7 @@ spec:
     type: Binary
   strategy:
     type: Docker
-    dockerStrategy: {}
+    dockerStrategy: { dockerfilePath: Containerfile }
   output:
     to:
       kind: ImageStreamTag
