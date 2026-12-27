@@ -1,0 +1,29 @@
+services:
+  ledger-mcp:
+    build: .
+    ports:
+      - "127.0.0.1:8080:8080"
+    environment:
+      LEDGER_DB_HOST: db
+      LEDGER_DB_PORT: 3306
+      LEDGER_DB_NAME: ledger
+      LEDGER_DB_USER: ledger
+      LEDGER_DB_PASSWORD_FILE: /run/secrets/db-ledger-password
+      LEDGER_MCP_TOKEN_FILE: /run/secrets/ledger-mcp-token
+      MCP_HOST: 0.0.0.0
+      MCP_PORT: 8080
+    secrets:
+      - db-ledger-password
+      - ledger-mcp-token
+    networks:
+      - ledger
+
+networks:
+  ledger:
+    external: true
+
+secrets:
+  db-ledger-password:
+    file: ../ascender-ledger/secrets/db_ledger_password.txt
+  ledger-mcp-token:
+    file: ./secrets/ledger-mcp-token.txt

@@ -1,0 +1,93 @@
+apiVersion: image.openshift.io/v1
+kind: ImageStream
+metadata:
+  name: ledger-mcp
+---
+apiVersion: build.openshift.io/v1
+kind: BuildConfig
+metadata:
+  name: ledger-mcp
+spec:
+  source:
+    type: Binary
+  strategy:
+    type: Docker
+    dockerStrategy: {}
+  output:
+    to:
+      kind: ImageStreamTag
+      name: ledger-mcp:latest
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: ledger-mcp
+  annotations:
+    image.openshift.io/triggers: '[{"from":{"kind":"ImageStreamTag","name":"ledger-mcp:latest"},"fieldPath":"spec.template.spec.containers[?(@.name==\"ledger-mcp\")].image"}]'
+spec:
+  replicas: 1
+  selector:
+    matchLabels:
+      app: ledger-mcp
+  template:
+    metadata:
+      labels:
+        app: ledger-mcp
+    spec:
+      containers:
+        - name: ledger-mcp
+          image: ledger-mcp:latest
+          ports:
+            - containerPort: 8080
+          env:
+            - { name: LEDGER_DB_HOST, value: db }
+            - { name: LEDGER_DB_PORT, value: "3306" }
+            - { name: LEDGER_DB_NAME, value: ledger }
+            - { name: LEDGER_DB_USER, value: ledger }
+            - { name: LEDGER_DB_PASSWORD_FILE, value: /run/secrets/db-ledger-password/db-ledger-password }
+            - { name: LEDGER_MCP_TOKEN_FILE, value: /run/secrets/ledger-mcp-token/ledger-mcp-token }
+            - { name: LEDGER_MCP_ISSUER_URL, value: https://ledger-mcp.apps.example.com }
+            - { name: LEDGER_MCP_RESOURCE_URL, value: https://ledger-mcp.apps.example.com/mcp }
+          readinessProbe:
+            tcpSocket: { port: 8080 }
+          livenessProbe:
+            tcpSocket: { port: 8080 }
+            initialDelaySeconds: 10
+          resources:
+            requests: { cpu: 50m, memory: 128Mi }
+            limits: { memory: 512Mi }
+          volumeMounts:
+            - { name: db-ledger-password, mountPath: /run/secrets/db-ledger-password, readOnly: true }
+            - { name: ledger-mcp-token, mountPath: /run/secrets/ledger-mcp-token, readOnly: true }
+      volumes:
+        - name: db-ledger-password
+          secret: { secretName: db-ledger-password }
+        - name: ledger-mcp-token
+          secret: { secretName: ledger-mcp-token }
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: ledger-mcp
+spec:
+  selector:
+    app: ledger-mcp
+  ports:
+    - name: http
+      port: 8080
+      targetPort: 8080
+---
+apiVersion: route.openshift.io/v1
+kind: Route
+metadata:
+  name: ledger-mcp
+spec:
+  host: ledger-mcp.apps.example.com
+  to:
+    kind: Service
+    name: ledger-mcp
+  port:
+    targetPort: http
+  tls:
+    termination: edge
+    insecureEdgeTerminationPolicy: Redirect

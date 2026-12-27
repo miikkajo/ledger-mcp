@@ -1,0 +1,114 @@
+from __future__ import annotations
+
+import hmac
+import os
+from typing import Annotated
+
+from mcp.server import MCPServer
+from mcp.server.auth.provider import AccessToken
+from mcp.server.auth.settings import AuthSettings
+from mcp.types import ToolAnnotations
+
+from .database import LedgerRepository, read_secret
+
+
+class LedgerTokenVerifier:
+    async def verify_token(self, token: str) -> AccessToken | None:
+        expected = read_secret("LEDGER_MCP_TOKEN")
+        if not expected:
+            return None
+        if not hmac.compare_digest(token, expected):
+            return None
+        return AccessToken(token=token, client_id="ledger-mcp-client", scopes=["ledger:read"])
+
+
+repo = LedgerRepository()
+verifier = LedgerTokenVerifier()
+auth = AuthSettings(
+    issuer_url=os.getenv("LEDGER_MCP_ISSUER_URL", "http://ledger-mcp:8080"),
+    resource_server_url=os.getenv("LEDGER_MCP_RESOURCE_URL", "http://ledger-mcp:8080/mcp"),
+    required_scopes=["ledger:read"],
+    validate_token_resource=False,
+)
+mcp = MCPServer("ledger-mcp", version="0.1.0", subscriptions=False, auth=auth, token_verifier=verifier)
+
+READ_ONLY = ToolAnnotations(read_only_hint=True, destructive_hint=False, idempotent_hint=True, open_world_hint=False)
+
+
+def bounded_limit(value: int) -> int:
+    return max(1, min(value, 1000))
+
+
+def epoch(value: str = "") -> int:
+    if not value:
+        return 0
+    from datetime import datetime
+    parsed = datetime.fromisoformat(value.replace("Z", "+00:00"))
+    if parsed.tzinfo is None:
+        return int(parsed.timestamp())
+    return int(parsed.timestamp())
+
+
+@mcp.tool(title="Ledger Dashboard", annotations=READ_ONLY)
+def ledger_dashboard() -> dict:
+    """Get aggregate counts for Ledger hosts, facts, changes, servers, and reports."""
+    return repo.dashboard()
+
+
+@mcp.tool(title="List Ledger Servers", annotations=READ_ONLY)
+def ledger_list_servers(limit: Annotated[int, "Maximum 1000 rows"] = 100) -> dict:
+    """List Ascender servers that have sent data to Ledger."""
+    rows = repo.list_servers(bounded_limit(limit))
+    return {"servers": rows, "count": len(rows)}
+
+
+@mcp.tool(title="List Ledger Hosts", annotations=READ_ONLY)
+def ledger_list_hosts(hostname: Annotated[str, "Optional hostname substring"] = "", limit: Annotated[int, "Maximum 1000 rows"] = 100) -> dict:
+    """List hosts known to Ledger, optionally filtered by hostname."""
+    rows = repo.list_hosts(hostname.strip(), bounded_limit(limit))
+    return {"hosts": rows, "count": len(rows)}
+
+
+@mcp.tool(title="Query Ledger Facts", annotations=READ_ONLY)
+def ledger_query_facts(host: Annotated[str, "Optional hostname substring"] = "", fact: Annotated[str, "Optional fact name substring"] = "", limit: Annotated[int, "Maximum 1000 rows"] = 100) -> dict:
+    """Query current facts by hostname and fact name."""
+    rows = repo.query_facts(host.strip(), fact.strip(), bounded_limit(limit))
+    return {"facts": rows, "count": len(rows)}
+
+
+@mcp.tool(title="Query Ledger Changes", annotations=READ_ONLY)
+def ledger_query_changes(host: Annotated[str, "Optional hostname substring"] = "", server: Annotated[str, "Optional Ascender server key substring"] = "", since: Annotated[str, "Optional ISO-8601 timestamp"] = "", limit: Annotated[int, "Maximum 1000 rows"] = 100) -> dict:
+    """Query recorded playbook changes, optionally filtered by host, server, or timestamp."""
+    rows = repo.query_changes(host.strip(), server.strip(), epoch(since), bounded_limit(limit))
+    return {"changes": rows, "count": len(rows)}
+
+
+@mcp.tool(title="List Ledger Services", annotations=READ_ONLY)
+def ledger_list_services(host: Annotated[str, "Optional hostname substring"] = "", name: Annotated[str, "Optional service name substring"] = "", state: Annotated[str, "Optional state substring"] = "", status: Annotated[str, "Optional status substring"] = "", source: Annotated[str, "Optional service source substring"] = "", limit: Annotated[int, "Maximum 1000 rows"] = 100) -> dict:
+    """List current host services and their state, status, and source."""
+    rows = repo.list_services(host.strip(), name.strip(), state.strip(), status.strip(), source.strip(), bounded_limit(limit))
+    return {"services": rows, "count": len(rows)}
+
+
+@mcp.tool(title="List Ledger Packages", annotations=READ_ONLY)
+def ledger_list_packages(host: Annotated[str, "Optional hostname substring"] = "", name: Annotated[str, "Optional package name substring"] = "", arch: Annotated[str, "Optional architecture substring"] = "", source: Annotated[str, "Optional package source substring"] = "", limit: Annotated[int, "Maximum 1000 rows"] = 100) -> dict:
+    """List installed packages and versions recorded for hosts."""
+    rows = repo.list_packages(host.strip(), name.strip(), arch.strip(), source.strip(), bounded_limit(limit))
+    return {"packages": rows, "count": len(rows)}
+
+
+@mcp.tool(title="List Ledger Jobs", annotations=READ_ONLY)
+def ledger_list_jobs(hostname: Annotated[str, "Optional hostname substring"] = "", limit: Annotated[int, "Maximum 1000 rows"] = 100) -> dict:
+    """List recent job metadata received by Ledger."""
+    rows = repo.list_jobs(hostname.strip(), bounded_limit(limit))
+    return {"jobs": rows, "count": len(rows)}
+
+
+def main() -> None:
+    host = os.getenv("MCP_HOST", "0.0.0.0")
+    port = int(os.getenv("MCP_PORT", "8080"))
+    mcp.run(transport="streamable-http", host=host, port=port, streamable_http_path="/mcp")
+
+
+if __name__ == "__main__":
+    main()

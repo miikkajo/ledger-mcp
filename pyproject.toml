@@ -1,0 +1,19 @@
+[project]
+name = "ledger-mcp"
+version = "0.1.0"
+description = "MCP server for Ascender Ledger reporting data"
+requires-python = ">=3.11"
+dependencies = [
+  "mcp[cli]>=2.4.0",
+  "mysql-connector-python>=9.0",
+]
+
+[project.scripts]
+ledger-mcp = "ledger_mcp.server:main"
+
+[tool.pytest.ini_options]
+pythonpath = ["src"]
+addopts = "-q"
+
+[project.optional-dependencies]
+dev = ["pytest>=8.0"]
