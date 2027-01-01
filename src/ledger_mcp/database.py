@@ -4,9 +4,11 @@ import os
 import re
 from contextlib import contextmanager
 from pathlib import Path
-from typing import Iterator
+from typing import Callable, Iterator, Sequence
 
 import mysql.connector
+
+from . import facts
 
 SENSITIVE_FACT = re.compile(
     r"^(ansible_)?(env|local)(\W|$)|passw|passphrase|secret|token|credential|private_?key|api_?key|access_?key",
@@ -22,6 +24,13 @@ def read_secret(name: str, default: str = "") -> str:
         if value:
             return value
     return os.getenv(name, default).strip()
+
+
+def withhold_sensitive(rows: list[dict]) -> list[dict]:
+    for row in rows:
+        if SENSITIVE_FACT.search(row["fact"]):
+            row["data"] = WITHHELD
+    return rows
 
 
 class LedgerRepository:
@@ -108,10 +117,42 @@ class LedgerRepository:
             with connection.cursor(dictionary=True) as cursor:
                 cursor.execute(sql, params)
                 rows = cursor.fetchall()
-        for row in rows:
-            if SENSITIVE_FACT.search(row["fact"]):
-                row["data"] = WITHHELD
-        return rows
+        return withhold_sensitive(rows)
+
+    def system_facts(self, host: str = "", limit: int = 25) -> tuple[list[dict], bool]:
+        return self._host_facts(host, limit, facts.SYSTEM_FACTS, facts.system_facts)
+
+    def hardware_facts(self, host: str = "", limit: int = 25) -> tuple[list[dict], bool]:
+        return self._host_facts(host, limit, facts.HARDWARE_FACTS, facts.hardware_facts)
+
+    def network_facts(self, host: str = "", limit: int = 25) -> tuple[list[dict], bool]:
+        return self._host_facts(host, limit, facts.NETWORK_FACTS, None)
+
+    def _host_facts(self, host: str, limit: int, names: tuple[str, ...], shape: Callable[[list[dict]], dict] | None) -> tuple[list[dict], bool]:
+        """Return shaped facts per host, and whether more hosts matched than the limit."""
+        hosts = self.list_hosts(host, limit + 1)
+        result = []
+        with self.connection() as connection:
+            with connection.cursor(dictionary=True) as cursor:
+                for item in hosts[:limit]:
+                    rows = self._select_facts(cursor, item["id"], names)
+                    if shape:
+                        shaped = shape(rows)
+                    else:
+                        interfaces = [facts.interface_fact(name) for name in facts.interface_names(rows)]
+                        shaped = facts.network_facts(rows, self._select_facts(cursor, item["id"], interfaces) if interfaces else [])
+                    result.append({"hostname": item["hostname"], "time": min((row["time"] or 0 for row in rows), default=None), **shaped})
+        return result, len(hosts) > limit
+
+    @staticmethod
+    def _select_facts(cursor, host_id: int, names: Sequence[str]) -> list[dict]:
+        # "/" is the character after ".", so each range covers "name.*" and uses the (host, fact) key.
+        conditions = " OR ".join(["f.fact = %s OR (f.fact >= %s AND f.fact < %s)"] * len(names))
+        params: list[object] = [host_id]
+        for name in names:
+            params += [name, f"{name}.", f"{name}/"]
+        cursor.execute(f"SELECT f.fact, f.data, f.time FROM facts f WHERE f.host = %s AND ({conditions}) ORDER BY f.fact", params)
+        return facts.current_rows(withhold_sensitive(cursor.fetchall()))
 
     def query_changes(self, host: str = "", server: str = "", since: int = 0, limit: int = 100, include_results: bool = False) -> list[dict]:
         result_column = ", c.res" if include_results else ""

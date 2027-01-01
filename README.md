@@ -9,10 +9,15 @@ HTTP MCP server that exposes read-only Ascender Ledger reporting data to AI agen
 - `ledger_list_hosts`
 - `ledger_list_services`
 - `ledger_list_packages`
-- `ledger_query_facts`
+- `ledger_system_facts`: OS, kernel, hostname, uptime and clock
+- `ledger_hardware_facts`: platform, CPU, memory, disks and mounts
+- `ledger_network_facts`: default route, DNS and interfaces
+- `ledger_query_facts`: any other fact, one row per value
 - `ledger_query_changes`
 
 All tools use parameterized SQL and cap result counts at 1,000 rows.
+
+The system, hardware and network tools return one nested entry per host, up to 100 hosts (default 25), and set `truncated` when more hosts matched. They keep the commonly used fields, drop the `ansible_` prefix, and skip values left over from earlier fact gatherings. `time` is when the facts were gathered.
 
 ## Requirements
 
