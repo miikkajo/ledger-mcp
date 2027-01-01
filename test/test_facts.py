@@ -100,3 +100,10 @@ def test_tools_report_truncation(monkeypatch, tool):
     assert (result["count"], result["truncated"]) == (1, True)
     assert result["hosts"][0]["hostname"] == "a"
     assert result["hosts"][0]["time"] is None
+
+
+def test_system_facts_keep_the_ledger_hostname(monkeypatch):
+    repo, cursor = repository(monkeypatch, [])
+    cursor.fetchall.side_effect = [[{"id": 1, "hostname": "web1.example.com"}], rows({"ansible_hostname": "web1"})]
+    hosts, _ = repo.system_facts()
+    assert hosts == [{"hostname": "web1.example.com", "time": 100, "ansible_hostname": "web1"}]

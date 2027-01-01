@@ -98,6 +98,9 @@ def convert(name: str, value):
 def system_facts(rows: list[dict]) -> dict:
     tree = nest(rows)
     result = pick(tree, SYSTEM_FACTS)
+    if "hostname" in result:
+        # "hostname" is the name Ledger knows the host by, which can differ.
+        result["ansible_hostname"] = result.pop("hostname")
     if "date_time" in result:
         result["date_time"] = pick(result["date_time"], DATE_TIME_FIELDS)
     return result

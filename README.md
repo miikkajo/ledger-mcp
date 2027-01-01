@@ -17,7 +17,7 @@ HTTP MCP server that exposes read-only Ascender Ledger reporting data to AI agen
 
 All tools use parameterized SQL and cap result counts at 1,000 rows.
 
-The system, hardware and network tools return one nested entry per host, up to 100 hosts (default 25), and set `truncated` when more hosts matched. They keep the commonly used fields, drop the `ansible_` prefix, and skip values left over from earlier fact gatherings. `time` is when the facts were gathered.
+The system, hardware and network tools return one nested entry per host, up to 100 hosts (default 25), and set `truncated` when more hosts matched. They keep the commonly used fields, drop the `ansible_` prefix, and skip values left over from earlier fact gatherings. `time` is when the facts were gathered. `hostname` is the name in Ledger; the name the host reports is `ansible_hostname`.
 
 ## Requirements
 
